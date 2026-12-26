@@ -1,2 +1,12 @@
 node_modules/
 package-lock.json
+
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+mailu.env
+
+# Persistent service data
+mailu-data/
+nextcloud-data/
