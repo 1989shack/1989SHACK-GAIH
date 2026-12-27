@@ -329,6 +329,9 @@ app.post(API + "/admin/staff-invitations", rateLimit(10, 60 * 60 * 1000), requir
     invitee = await firebaseAuth.createUser({ email, displayName, emailVerified: false, disabled: false });
     created = true;
   }
+  if (invitee.disabled) {
+    return res.status(409).json({ error: "This Firebase account is disabled. Reactivate it before sending an invitation." });
+  }
   if ((await readRoles(invitee.uid)).some((entry) => entry.role === "admin")) {
     return res.status(409).json({ error: "This account already has administrator access." });
   }
@@ -336,7 +339,6 @@ app.post(API + "/admin/staff-invitations", rateLimit(10, 60 * 60 * 1000), requir
   const changedClaims = await ensureSupabaseClaim(invitee);
   const updated = await firebaseAuth.getUser(invitee.uid);
   await syncProfile({ uid: updated.uid, email: updated.email, displayName: updated.displayName || displayName, photoURL: updated.photoURL });
-  await assignRole(invitee.uid, "support", req.firebaseUser.uid);
 
   const actionCodeSettings = { url: APP_LOGIN_URL, handleCodeInApp: false };
   const resetLink = created ? await firebaseAuth.generatePasswordResetLink(email, actionCodeSettings) : null;
@@ -359,6 +361,7 @@ app.post(API + "/admin/staff-invitations", rateLimit(10, 60 * 60 * 1000), requir
     subject: "Your 1989SHACK employee invitation",
     text: lines.join("\n"),
   });
+  await assignRole(invitee.uid, "support", req.firebaseUser.uid);
   res.json({
     ok: true,
     invitedUid: invitee.uid,
