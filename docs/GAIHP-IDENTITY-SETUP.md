@@ -1,11 +1,11 @@
 # GAIHP Control Plane — Identity Setup
 
-This branch adds the employee/customer identity portal at **https://control.1989shack.com** while preserving the existing GAIHP Factory homepage at the service root and leaving the separate **1989shack.com** public website untouched.
+This branch adds the employee/customer identity portal at **https://control.1989shack.com** while preserving the GAIHP Factory homepage at the service root. The separate **1989shack.com** repository receives a public-facing entry page in its own reviewable pull request; it does not contain private HR data or authenticated HR workflows.
 
 ## Application layout
 
 - **public/index.html** — existing GAIHP Factory homepage; retained.
-- **public/control/index.html** — GAIHP Control login, customer signup, profile, employee directory and invitation UI.
+- **public/control/index.html** — GAIHP Control login, customer signup, profile, HR employee register, organization structure, invitation register and audit history UI.
 - **server.js** — hostname-aware routing and versioned identity API.
 - The control portal is served at the root path when the request host is control.1989shack.com and is also available at /control/ for staging checks.
 
@@ -16,8 +16,9 @@ This branch adds the employee/customer identity portal at **https://control.1989
 - Existing profiles columns used: firebase_uid, email, display_name, avatar_url, created_at, updated_at.
 - Existing user_roles roles used: customer, support, admin, platform_operator, ai_agent.
 - Public signup can only create a customer role. Staff invitations assign support. Administrator and Platform Operator privileges are not selectable by users.
-- Employee ID is a deterministic display identifier derived from the complete Firebase UID: **1989-EMP-<FIREBASE_UID>**. It is stable for the account but is not a separate HR employee number.
-- No database migration is included. Department, job title, legal/employment status, HR employee number, invitation ledger, and durable audit events need an explicitly approved schema extension.
+- Permanent employee numbers are generated from a database sequence in the format **1989-EMP-000001** and are immutable; they are not derived from Firebase UIDs.
+- The HR schema is applied in Supabase and versioned in `supabase/migrations/20261227000000_gaihp_hr_employee_identity_management.sql`. It adds departments, job titles, employee records, employment history, invitation records, and an append-only HR security audit log.
+- Employee login identities remain Firebase UIDs linked to `profiles.firebase_uid`; a person may have an HR record before a Firebase login exists.
 
 ## Required Render environment variables
 
@@ -56,7 +57,8 @@ FIREBASE_MESSAGING_SENDER_ID is optional. Firebase web configuration is public, 
 1. Confirm Firebase is enabled as a Third-Party Auth provider for project qghpxfmyoypqkkqrfwjl with Firebase Project ID shack-4649d.
 2. Preserve the existing restrictive RLS policies and verify issuer/audience checks.
 3. Keep the service-role key only in Render. The browser never receives it.
-4. Test with a customer account and a staff account before production use.
+4. HR tables have RLS enabled and forced. `anon` and `authenticated` have no table grants; the server-side `service_role` has scoped read/write permissions, with no update/delete access to employment history or audit records.
+5. Test with a customer account, an invited employee and an administrator before production use.
 
 ## Initial administrator bootstrap
 
@@ -82,10 +84,17 @@ Use **npm install** (not npm ci) for this draft until package-lock.json is regen
 - GET /api/v1/auth/session — verify Firebase token, sync profile, return server-read roles.
 - POST /api/v1/auth/bootstrap-admin — one-time email-gated initial admin bootstrap.
 - GET /api/v1/admin/users — verified admin employee/user directory.
-- POST /api/v1/admin/staff-invitations — verified admin invitation; always assigns Staff (support) role.
+- GET /api/v1/admin/hr/departments and POST /api/v1/admin/hr/departments — list/create departments.
+- GET /api/v1/admin/hr/job-titles and POST /api/v1/admin/hr/job-titles — list/create job titles.
+- GET /api/v1/admin/hr/employees and POST /api/v1/admin/hr/employees — list/create permanent HR identities.
+- PATCH /api/v1/admin/hr/employees/:id — update department, title, manager, employment status/type, dates and work details; changes are recorded in employment history.
+- POST /api/v1/admin/hr/employees/:id/invite — create Firebase login, send verification/password setup links, assign Staff (`support`) and persist invitation record.
+- GET /api/v1/admin/hr/invitations and POST /api/v1/admin/hr/invitations/:id/revoke — view/revoke invitations.
+- GET /api/v1/admin/hr/audit — view append-only HR security history.
+- POST /api/v1/admin/staff-invitations — deprecated; returns HTTP 410 and directs administrators to create an HR employee record first.
 
 The API verifies Firebase ID tokens with revocation checks. It never trusts role values from the browser. Rate limiting is process-local and suitable only for a single Render instance; use a shared store before horizontal scaling.
 
 ## Known scope limits
 
-This is the first functional integration layer, not a claim of production launch. No live Firebase web config, service-account secret, Supabase service key, SMTP sender, bootstrap email, DNS, custom-domain attachment, or deployment was available to verify in this code pass. Employee HR fields and durable audit history are not included because they require a schema change approval.
+This is the first functional integration layer, not a claim of production launch. No live Firebase web config, service-account secret, Supabase service key, SMTP sender, bootstrap email, DNS, custom-domain attachment, or deployment was available to verify in this code pass. Firebase Email/Password provider and authorized domain still need to be enabled in the Firebase Console; MFA is not yet enforced by the API. The database schema is live, but full end-to-end employee onboarding remains blocked until the server secrets and Firebase/SMTP settings are configured and tested. The existing `public.posts`, `public.post_likes`, and `public.comments` tables were also found with RLS disabled; they are outside this HR change and were not modified.
