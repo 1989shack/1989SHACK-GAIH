@@ -243,13 +243,26 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
   const user = await firebaseAuth.getUser(req.firebaseUser.uid);
   await syncProfile(user);
   const roles = await ensureDefaultCustomerRole(user.uid);
-  const hrRows = roles.some((role) => ["support", "admin", "platform_operator"].includes(role))
-    ? await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&id=eq." + encodeURIComponent(user.uid) + "&limit=1")
-    : [];
   const hrIdentityRows = roles.some((role) => ["support", "admin", "platform_operator"].includes(role))
     ? await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1")
     : [];
   const hrIdentity = Array.isArray(hrIdentityRows) ? hrIdentityRows[0] || null : null;
+  if (user.emailVerified && hrIdentity) {
+    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&limit=1");
+    if (Array.isArray(pending) && pending[0]) {
+      await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
+      const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
+      const employeeRecord = Array.isArray(employeeRows) ? employeeRows[0] : null;
+      const startReached = !employeeRecord?.start_date || employeeRecord.start_date <= new Date().toISOString().slice(0,10);
+      if (employeeRecord && employeeRecord.employment_status === "preboarding" && startReached) {
+        await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employeeRecord.id), { method:"PATCH", body:{employment_status:"active"} });
+        await supabaseRequest("hr_employee_employment_history", { method:"POST", body:{
+          employee_id:employeeRecord.id, change_type:"status_changed", previous_status:"preboarding",
+          new_status:"active", reason:"Employee accepted invitation and verified work email",
+        }, prefer:"return=minimal" });
+      }
+    }
+  }
   res.setHeader("Cache-Control", "no-store");
   res.json({
     authenticated: true,
@@ -327,65 +340,9 @@ app.get(API + "/admin/users", requireFirebaseUser, requireVerifiedEmail, require
   res.json({ items: users });
 }));
 
-app.post(API + "/admin/staff-invitations", rateLimit(10, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
-  if (!requireDatabaseConfig(res)) return;
-  if (!process.env.SMTP_URL || !process.env.INVITE_FROM) return res.status(503).json({ error: "Staff invitation email is not configured." });
-  const email = String((req.body || {}).email || "").trim().toLowerCase();
-  const displayName = String((req.body || {}).displayName || "").trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid employee email address." });
-  if (!displayName || displayName.length > 120) return res.status(400).json({ error: "Enter the employee's full name." });
-
-  let invitee;
-  let created = false;
-  try { invitee = await firebaseAuth.getUserByEmail(email); }
-  catch (error) {
-    if (error.code !== "auth/user-not-found") throw error;
-    invitee = await firebaseAuth.createUser({ email, displayName, emailVerified: false, disabled: false });
-    created = true;
-  }
-  if (invitee.disabled) {
-    return res.status(409).json({ error: "This Firebase account is disabled. Reactivate it before sending an invitation." });
-  }
-  if ((await readRoles(invitee.uid)).some((entry) => entry.role === "admin")) {
-    return res.status(409).json({ error: "This account already has administrator access." });
-  }
-
-  const changedClaims = await ensureSupabaseClaim(invitee);
-  const updated = await firebaseAuth.getUser(invitee.uid);
-  await syncProfile({ uid: updated.uid, email: updated.email, displayName: updated.displayName || displayName, photoURL: updated.photoURL });
-
-  const actionCodeSettings = { url: APP_LOGIN_URL, handleCodeInApp: false };
-  const resetLink = created ? await firebaseAuth.generatePasswordResetLink(email, actionCodeSettings) : null;
-  const verifyLink = updated.emailVerified ? null : await firebaseAuth.generateEmailVerificationLink(email, actionCodeSettings);
-  const transporter = nodemailer.createTransport(process.env.SMTP_URL);
-  const lines = [
-    "Hello " + displayName + ",",
-    "",
-    "You have been invited to join 1989SHACK as an employee.",
-    created ? "Set your account password: " + resetLink : "Sign in at " + APP_LOGIN_URL + " using your existing account password.",
-    verifyLink ? "Verify your work email: " + verifyLink : null,
-    "",
-    "Your employee access is assigned by 1989SHACK administrators. Never share your password or verification link.",
-    "",
-    "1989SHACK · GAIHP Control",
-  ].filter(Boolean);
-  await transporter.sendMail({
-    from: process.env.INVITE_FROM,
-    to: email,
-    subject: "Your 1989SHACK employee invitation",
-    text: lines.join("\n"),
-  });
-  await assignRole(invitee.uid, "support", req.firebaseUser.uid);
-  res.json({
-    ok: true,
-    invitedUid: invitee.uid,
-    employeeId: employeeIdFor(invitee.uid),
-    role: "support",
-    invitationSent: true,
-    refreshFirebaseToken: changedClaims,
-  });
-}));
-
+app.post(API + "/admin/staff-invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, (_req, res) => {
+  res.status(410).json({ error: "Use the HR employee register to create an employee identity and send an invitation." });
+});
 
 async function getHREmployeeById(id) {
   const rows = await supabaseRequest("hr_employees?select=*&id=eq." + encodeURIComponent(id) + "&limit=1");
@@ -452,7 +409,7 @@ app.post(API + "/admin/hr/job-titles", rateLimit(20, 60 * 60 * 1000), requireFir
     return res.status(400).json({ error: "Enter a valid title code, title and optional department." });
   }
   const rows = await supabaseRequest("hr_job_titles", { method: "POST", body: {
-    title_code: titleCode, title, department_id: departmentId,
+    title_code: titleCode, title, department_id: departmentId, created_by_firebase_uid: req.firebaseUser.uid,
   }});
   res.status(201).json({ item: Array.isArray(rows) ? rows[0] : null });
 }));
