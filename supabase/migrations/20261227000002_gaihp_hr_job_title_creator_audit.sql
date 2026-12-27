@@ -1,4 +1,2 @@
--- Add the actor column used by the HR job-title audit trigger.
-alter table public.hr_job_titles
-  add column if not exists created_by_firebase_uid text
-  references public.profiles(firebase_uid) on delete set null;
+-- Superseded placeholder. The canonical migration is stored under the matching live Supabase version timestamp.
+-- See 20261227043505, 20261227043559, 20261227044025 and 20261227044521.
