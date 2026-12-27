@@ -529,6 +529,18 @@ app.get(API + "/admin/hr/audit", requireFirebaseUser, requireVerifiedEmail, requ
   res.json({ items: Array.isArray(items) ? items : [] });
 }));
 
+app.post(API + "/admin/hr/invitations/:id/revoke", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  if (!requireUuid(req.params.id)) return res.status(400).json({ error: "Invalid invitation ID." });
+  const rows = await supabaseRequest("hr_employee_invitations?select=id,employee_id,status&id=eq." + encodeURIComponent(req.params.id) + "&limit=1");
+  const invitation = Array.isArray(rows) ? rows[0] : null;
+  if (!invitation) return res.status(404).json({ error: "Invitation not found." });
+  if (!["pending","sent"].includes(invitation.status)) return res.status(409).json({ error: "Only pending or sent invitations can be revoked." });
+  await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"revoked",revoked_at:new Date().toISOString()} });
+  await writeHRAudit(req, "hr.invitation", "employee.invitation_revoked", "hr_employee_invitations", invitation.id, invitation.employee_id, "success");
+  res.json({ ok:true, invitationId:invitation.id, status:"revoked" });
+}));
+
 app.post(API + "/admin/hr/employees/:id/invite", rateLimit(10, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
   if (!requireDatabaseConfig(res)) return;
   if (!process.env.SMTP_URL || !process.env.INVITE_FROM) return res.status(503).json({ error: "Staff invitation email is not configured." });
