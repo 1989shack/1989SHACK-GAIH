@@ -90,7 +90,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:#71849e;font-s
     <article class="card">
       <div class="profile-top"><div class="avatar" id="avatar">ID</div><div><h2 id="profileName">Authenticated user</h2><p id="profileEmail"></p></div><span class="status right" id="accountStatus">Active</span></div>
       <div class="data-grid">
-        <div class="data"><span>Employee ID</span><strong id="employeeId">Customer account</strong></div><div class="data"><span>Application role</span><strong id="profileRole">Customer</strong></div><div class="data"><span>Email verification</span><strong id="emailVerified">Pending</strong></div>
+        <div class="data"><span>Permanent employee number</span><strong id="employeeId">Customer account</strong></div><div class="data"><span>Employment status</span><strong id="employmentStatus">—</strong></div><div class="data"><span>Application role</span><strong id="profileRole">Customer</strong></div><div class="data"><span>Email verification</span><strong id="emailVerified">Pending</strong></div>
         <div class="data"><span>Identity provider</span><strong>Firebase Auth</strong></div><div class="data"><span>Company</span><strong>1989SHACK Inc.</strong></div><div class="data"><span>Identity UID</span><strong id="profileUid">—</strong></div>
       </div>
       <div class="inline" style="margin-top:16px"><button class="btn" id="verifyEmailButton" type="button">Resend verification email</button><span class="muted" id="verifyHelp" style="margin:0">Verification is required for employee administration.</span></div>
@@ -101,17 +101,53 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:#71849e;font-s
     </article>
   </div>
   <section id="adminSection" hidden>
-    <div class="section-head"><div><div class="eyebrow">Governance</div><h2>Employee administration</h2><p class="muted" style="margin:3px 0 0">Only verified administrators can invite employees or view the directory.</p></div></div>
+    <div class="section-head"><div><div class="eyebrow">Governance</div><h2>Account directory</h2><p class="muted" style="margin:3px 0 0">Login identities and application roles. HR records are managed separately below.</p></div></div>
+    <article class="card"><div class="inline"><h3>Registered accounts</h3><button class="btn right" id="loadUsersButton" type="button">Refresh accounts</button></div>
+      <div class="table-wrap"><table><thead><tr><th>Employee / user</th><th>Role</th><th>Status</th></tr></thead><tbody id="usersBody"><tr><td colspan="3" class="empty">Select “Refresh accounts” to view accounts.</td></tr></tbody></table></div>
+    </article>
+  </section>
+  <section id="hrSection" hidden>
+    <div class="section-head"><div><div class="eyebrow">People operations · HRIS</div><h2>1989SHACK employee identity management</h2><p class="muted" style="margin:3px 0 0">Permanent employee numbers, organization structure, employment lifecycle, invitations and security history.</p></div><button class="btn" id="refreshHRButton" type="button">Refresh HR data</button></div>
     <div class="grid admin-grid">
-      <article class="card"><h3>Invite an employee</h3><p class="muted">The invitation assigns the existing Staff role. Administrator and Platform Operator access are never selectable here.</p>
-        <form id="inviteForm"><div class="field"><label for="inviteName">Employee full name</label><input id="inviteName" type="text" maxlength="120" required></div><div class="field"><label for="inviteEmail">Employee work email</label><input id="inviteEmail" type="email" maxlength="254" required></div><button class="btn primary full" type="submit">Send staff invitation</button><p class="form-error" id="inviteError" aria-live="polite"></p></form>
+      <article class="card">
+        <h3>Create employee record</h3><p class="muted">Creates a permanent HR identity before login access is issued. Employee numbers are database-generated and immutable.</p>
+        <form id="hrEmployeeForm">
+          <div class="field"><label for="hrFirstName">Legal first name</label><input id="hrFirstName" maxlength="100" required></div>
+          <div class="field"><label for="hrLastName">Legal last name</label><input id="hrLastName" maxlength="100" required></div>
+          <div class="field"><label for="hrPreferredName">Preferred name</label><input id="hrPreferredName" maxlength="100"></div>
+          <div class="field"><label for="hrWorkEmail">Work email</label><input id="hrWorkEmail" type="email" maxlength="254" required></div>
+          <div class="field"><label for="hrDepartment">Department</label><select id="hrDepartment"><option value="">Unassigned</option></select></div>
+          <div class="field"><label for="hrJobTitle">Job title</label><select id="hrJobTitle"><option value="">Unassigned</option></select></div>
+          <div class="field"><label for="hrEmploymentType">Employment type</label><select id="hrEmploymentType"><option value="permanent">Permanent</option><option value="fixed_term">Fixed term</option><option value="contractor">Contractor</option><option value="intern">Intern</option><option value="part_time">Part time</option><option value="temporary">Temporary</option></select></div>
+          <div class="field"><label for="hrStartDate">Expected start date</label><input id="hrStartDate" type="date"></div>
+          <button class="btn primary full" type="submit">Create permanent employee identity</button><p class="form-error" id="hrEmployeeError" aria-live="polite"></p>
+        </form>
       </article>
-      <article class="card"><div class="inline"><h3>People directory</h3><button class="btn right" id="loadUsersButton" type="button">Load directory</button></div><p class="muted">Showing registered accounts and roles. Department, job title, HR employee number and durable audit history are not part of the current approved database schema.</p>
-        <div class="table-wrap"><table><thead><tr><th>Employee / user</th><th>Role</th><th>Status</th></tr></thead><tbody id="usersBody"><tr><td colspan="3" class="empty">Select “Load directory” to view accounts.</td></tr></tbody></table></div>
+      <article class="card">
+        <h3>Organization structure</h3><p class="muted">Create departments and job titles before assigning employees.</p>
+        <form id="hrDepartmentForm">
+          <div class="field"><label for="hrDepartmentCode">Department code</label><input id="hrDepartmentCode" maxlength="32" placeholder="OPERATIONS" required></div>
+          <div class="field"><label for="hrDepartmentName">Department name</label><input id="hrDepartmentName" maxlength="120" required></div>
+          <button class="btn" type="submit">Add department</button><p class="form-error" id="hrDepartmentError" aria-live="polite"></p>
+        </form>
+        <div class="divider"></div>
+        <form id="hrJobTitleForm">
+          <div class="field"><label for="hrTitleCode">Job title code</label><input id="hrTitleCode" maxlength="32" placeholder="SYS_ADMIN" required></div>
+          <div class="field"><label for="hrTitleName">Job title</label><input id="hrTitleName" maxlength="120" required></div>
+          <div class="field"><label for="hrTitleDepartment">Department</label><select id="hrTitleDepartment"><option value="">Company-wide</option></select></div>
+          <button class="btn" type="submit">Add job title</button><p class="form-error" id="hrJobTitleError" aria-live="polite"></p>
+        </form>
       </article>
     </div>
+    <article class="card" style="margin-top:15px">
+      <div class="inline"><h3>Employee register</h3><span class="pill">Permanent identity register</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Employee number</th><th>Employee</th><th>Department</th><th>Job title</th><th>Status</th><th>Login / invitation</th><th>Action</th></tr></thead><tbody id="hrEmployeesBody"><tr><td colspan="7" class="empty">Loading HR register…</td></tr></tbody></table></div>
+    </article>
+    <article class="card" style="margin-top:15px">
+      <div class="inline"><h3>HR security audit history</h3><span class="muted">Append-only record</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>Actor UID</th><th>Event</th><th>Action</th><th>Record</th><th>Outcome</th></tr></thead><tbody id="hrAuditBody"><tr><td colspan="6" class="empty">Loading audit history…</td></tr></tbody></table></div>
+    </article>
   </section>
-</section>
 </main>
 <footer><div class="foot-row"><span>© 1989shack Inc. · GAIHP Control Plane</span><span><a href="https://1989shack.com" rel="noopener">Public website</a> · <a href="https://github.com/1989shack/1989SHACK-GAIH" target="_blank" rel="noopener noreferrer">GAIHP Factory repository</a></span></div></footer>
 </div>
@@ -195,7 +231,8 @@ function renderSession(result) {
   $("profileName").textContent = user.name || "1989SHACK account";
   $("profileEmail").textContent = user.email || "";
   $("avatar").textContent = (user.name || user.email || "ID").trim().slice(0, 2).toUpperCase();
-  $("employeeId").textContent = user.employeeId || "Customer account";
+  $("employeeId").textContent = user.employeeId || "No HR employee record linked";
+  if ($("employmentStatus")) $("employmentStatus").textContent = user.employmentStatus || "Not assigned";
   $("profileRole").textContent = user.role;
   $("emailVerified").textContent = user.emailVerified ? "Verified" : "Verification pending";
   $("profileUid").textContent = user.uid;
@@ -212,6 +249,8 @@ function renderSession(result) {
   });
   const isAdmin = user.roles.includes("admin");
   $("adminSection").hidden = !isAdmin;
+  $("hrSection").hidden = !isAdmin;
+  if (isAdmin) loadHRWorkspace().catch((error) => showNotice(error.message || "HR workspace could not be loaded.", "error"));
   $("permissionSummary").textContent = isAdmin
     ? "Administrator permissions are active. Privileged actions are validated again by the API."
     : user.roles.includes("platform_operator")
@@ -262,6 +301,131 @@ async function refreshDirectory() {
     $("usersBody").querySelector(".empty").textContent = error.message;
   }
 }
+
+
+function setOptions(select, items, key, label, emptyLabel) {
+  const previous = select.value;
+  select.replaceChildren();
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = emptyLabel || "Unassigned";
+  select.appendChild(empty);
+  (items || []).forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item[key];
+    option.textContent = item[label];
+    select.appendChild(option);
+  });
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+}
+function addCell(row, value) {
+  const cell = document.createElement("td");
+  cell.textContent = value == null || value === "" ? "—" : String(value);
+  row.appendChild(cell);
+  return cell;
+}
+async function loadHRWorkspace() {
+  const [employees, departments, titles, audit] = await Promise.all([
+    api("/admin/hr/employees"), api("/admin/hr/departments"),
+    api("/admin/hr/job-titles"), api("/admin/hr/audit")
+  ]);
+  const deptItems = departments.items || [];
+  const titleItems = titles.items || [];
+  setOptions($("hrDepartment"), deptItems, "id", "name", "Unassigned");
+  setOptions($("hrTitleDepartment"), deptItems, "id", "name", "Company-wide");
+  setOptions($("hrJobTitle"), titleItems, "id", "title", "Unassigned");
+  $("hrEmployeesBody").replaceChildren();
+  if (!(employees.items || []).length) {
+    const row = document.createElement("tr"); const cell = addCell(row, "No employee records yet."); cell.colSpan = 7; cell.className = "empty"; $("hrEmployeesBody").appendChild(row);
+  } else {
+    employees.items.forEach((employee) => {
+      const row = document.createElement("tr");
+      addCell(row, employee.employee_number);
+      addCell(row, [employee.preferred_name || employee.legal_first_name, employee.legal_last_name, employee.work_email].filter(Boolean).join(" · "));
+      addCell(row, employee.department_name);
+      addCell(row, employee.job_title);
+      const statusCell = document.createElement("td");
+      const status = document.createElement("select");
+      ["preboarding","active","on_leave","suspended","terminated","retired","contract_ended"].forEach((value) => {
+        const option = document.createElement("option"); option.value = value; option.textContent = value.replaceAll("_"," "); status.appendChild(option);
+      });
+      status.value = employee.employment_status;
+      status.setAttribute("aria-label", "Employment status for " + employee.employee_number);
+      statusCell.appendChild(status); row.appendChild(statusCell);
+      addCell(row, employee.firebase_uid ? "Login linked" : "Not invited");
+      const actionCell = document.createElement("td");
+      const save = document.createElement("button"); save.className = "btn"; save.type = "button"; save.textContent = "Save status"; save.dataset.action = "save-status"; save.dataset.id = employee.id; save.dataset.status = status.value;
+      status.addEventListener("change", () => save.dataset.status = status.value);
+      actionCell.appendChild(save);
+      if (!employee.firebase_uid && employee.employment_status === "preboarding") {
+        const invite = document.createElement("button"); invite.className = "btn primary"; invite.type = "button"; invite.textContent = "Invite"; invite.dataset.action = "invite"; invite.dataset.id = employee.id; invite.style.marginLeft = "6px"; actionCell.appendChild(invite);
+      }
+      row.appendChild(actionCell); $("hrEmployeesBody").appendChild(row);
+    });
+  }
+  $("hrAuditBody").replaceChildren();
+  if (!(audit.items || []).length) {
+    const row = document.createElement("tr"); const cell = addCell(row, "No HR audit events recorded yet."); cell.colSpan = 6; cell.className = "empty"; $("hrAuditBody").appendChild(row);
+  } else {
+    (audit.items || []).forEach((event) => {
+      const row = document.createElement("tr");
+      addCell(row, event.occurred_at ? new Date(event.occurred_at).toLocaleString() : "—");
+      addCell(row, event.actor_firebase_uid);
+      addCell(row, event.event_type);
+      addCell(row, event.action);
+      addCell(row, event.resource_id);
+      addCell(row, event.outcome);
+      $("hrAuditBody").appendChild(row);
+    });
+  }
+}
+$("hrEmployeeForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); const form = event.currentTarget; $("hrEmployeeError").textContent = ""; setBusy(form, true);
+  try {
+    const result = await api("/admin/hr/employees", { method:"POST", body:JSON.stringify({
+      legalFirstName:$("hrFirstName").value.trim(), legalLastName:$("hrLastName").value.trim(),
+      preferredName:$("hrPreferredName").value.trim(), workEmail:$("hrWorkEmail").value.trim(),
+      departmentId:$("hrDepartment").value || null, jobTitleId:$("hrJobTitle").value || null,
+      employmentType:$("hrEmploymentType").value, startDate:$("hrStartDate").value || null
+    })});
+    form.reset(); showNotice("Permanent employee identity created: " + result.item.employee_number, "success"); await loadHRWorkspace();
+  } catch (error) { $("hrEmployeeError").textContent = error.message || "Employee creation failed."; }
+  finally { setBusy(form, false); }
+});
+$("hrDepartmentForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); const form = event.currentTarget; $("hrDepartmentError").textContent = ""; setBusy(form, true);
+  try {
+    await api("/admin/hr/departments", { method:"POST", body:JSON.stringify({departmentCode:$("hrDepartmentCode").value.trim(),name:$("hrDepartmentName").value.trim()})});
+    form.reset(); showNotice("Department created.", "success"); await loadHRWorkspace();
+  } catch (error) { $("hrDepartmentError").textContent = error.message || "Department creation failed."; }
+  finally { setBusy(form, false); }
+});
+$("hrJobTitleForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); const form = event.currentTarget; $("hrJobTitleError").textContent = ""; setBusy(form, true);
+  try {
+    await api("/admin/hr/job-titles", { method:"POST", body:JSON.stringify({titleCode:$("hrTitleCode").value.trim(),title:$("hrTitleName").value.trim(),departmentId:$("hrTitleDepartment").value || null})});
+    form.reset(); showNotice("Job title created.", "success"); await loadHRWorkspace();
+  } catch (error) { $("hrJobTitleError").textContent = error.message || "Job title creation failed."; }
+  finally { setBusy(form, false); }
+});
+$("hrEmployeesBody").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-action]"); if (!button) return;
+  button.disabled = true;
+  try {
+    if (button.dataset.action === "invite") {
+      const result = await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id) + "/invite", {method:"POST",body:"{}"});
+      showNotice("Invitation sent for " + result.employeeNumber + ".", "success");
+    } else if (button.dataset.action === "save-status") {
+      await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id), {method:"PATCH",body:JSON.stringify({employmentStatus:button.dataset.status,reason:"HR status update"})});
+      showNotice("Employment status updated.", "success");
+    }
+    await loadHRWorkspace();
+  } catch (error) { showNotice(error.message || "HR action failed.", "error"); button.disabled = false; }
+});
+$("refreshHRButton").addEventListener("click", async () => {
+  try { await loadHRWorkspace(); showNotice("HR records refreshed.", "success"); }
+  catch (error) { showNotice(error.message || "Could not refresh HR records.", "error"); }
+});
 
 $("signInTab").addEventListener("click", () => showTab("signin"));
 $("signUpTab").addEventListener("click", () => showTab("signup"));
