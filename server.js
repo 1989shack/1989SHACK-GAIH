@@ -524,6 +524,16 @@ app.patch(API + "/admin/hr/employees/:id", rateLimit(30, 60 * 60 * 1000), requir
   res.json({ item: after || null });
 }));
 
+app.get(API + "/admin/hr/employees/:id/history", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  if (!requireUuid(req.params.id)) return res.status(400).json({ error: "Invalid employee record ID." });
+  const employee = await getHREmployeeById(req.params.id);
+  if (!employee) return res.status(404).json({ error: "Employee record not found." });
+  const items = await supabaseRequest("hr_employee_employment_history?select=id,employee_id,effective_at,change_type,previous_department_id,new_department_id,previous_job_title_id,new_job_title_id,previous_status,new_status,previous_manager_employee_id,new_manager_employee_id,reason,changed_by_firebase_uid&employee_id=eq." + encodeURIComponent(req.params.id) + "&order=effective_at.desc&limit=200");
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items:Array.isArray(items) ? items : [] });
+}));
+
 app.get(API + "/admin/hr/invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
   if (!requireDatabaseConfig(res)) return;
   let items = await supabaseRequest("hr_employee_invitations?select=id,employee_id,email,firebase_uid,requested_role,status,invited_by_firebase_uid,sent_at,accepted_at,expires_at,revoked_at,created_at&order=created_at.desc&limit=200");
