@@ -119,9 +119,6 @@ async function supabaseRequest(resource, options = {}) {
   try { return JSON.parse(text); } catch (_) { return null; }
 }
 
-function employeeIdFor(uid) {
-  return "1989-EMP-" + String(uid || "").toUpperCase();
-}
 function roleLabel(roles) {
   if (roles.includes("admin")) return "Administrator";
   if (roles.includes("platform_operator")) return "Platform Operator";
