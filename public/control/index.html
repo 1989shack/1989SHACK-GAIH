@@ -573,23 +573,6 @@ $("bootstrapButton").addEventListener("click", async () => {
     showNotice("Initial administrator access has been assigned.", "success");
   } catch (error) { showNotice(error.message, "error"); }
 });
-$("inviteForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  $("inviteError").textContent = "";
-  setBusy(form, true);
-  try {
-    await api("/admin/staff-invitations", {
-      method: "POST",
-      body: JSON.stringify({ displayName: $("inviteName").value.trim(), email: $("inviteEmail").value.trim() })
-    });
-    form.reset();
-    showNotice("Employee invitation sent. The new account has Staff access only.", "success");
-    await refreshDirectory();
-  } catch (error) {
-    $("inviteError").textContent = error.message || "Invitation failed.";
-  } finally { setBusy(form, false); }
-});
 $("loadUsersButton").addEventListener("click", refreshDirectory);
 
 $("hrInvitationsBody").addEventListener("click", async (event) => {
