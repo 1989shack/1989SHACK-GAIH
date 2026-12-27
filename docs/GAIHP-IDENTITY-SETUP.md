@@ -88,6 +88,7 @@ Use **npm install** (not npm ci) for this draft until package-lock.json is regen
 - GET /api/v1/admin/hr/job-titles and POST /api/v1/admin/hr/job-titles — list/create job titles.
 - GET /api/v1/admin/hr/employees and POST /api/v1/admin/hr/employees — list/create permanent HR identities.
 - PATCH /api/v1/admin/hr/employees/:id — update department, title, manager, employment status/type, dates and work details; changes are recorded in employment history.
+- GET /api/v1/admin/hr/employees/:id/history — view append-only employment history for one employee.
 - POST /api/v1/admin/hr/employees/:id/invite — create Firebase login, send verification/password setup links and persist invitation record; Staff (`support`) role is activated only after the employee verifies their email, accepts the invitation and reaches the HR start date; non-active employment states remove Staff access on the next verified session.
 - GET /api/v1/admin/hr/invitations and POST /api/v1/admin/hr/invitations/:id/revoke — view/revoke invitations.
 - GET /api/v1/admin/hr/audit — view append-only HR security history.
