@@ -243,7 +243,13 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
   const user = await firebaseAuth.getUser(req.firebaseUser.uid);
   await syncProfile(user);
   const roles = await ensureDefaultCustomerRole(user.uid);
-  const employee = roles.some((role) => ["support", "admin", "platform_operator"].includes(role));
+  const hrRows = roles.some((role) => ["support", "admin", "platform_operator"].includes(role))
+    ? await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&id=eq." + encodeURIComponent(user.uid) + "&limit=1")
+    : [];
+  const hrIdentityRows = roles.some((role) => ["support", "admin", "platform_operator"].includes(role))
+    ? await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1")
+    : [];
+  const hrIdentity = Array.isArray(hrIdentityRows) ? hrIdentityRows[0] || null : null;
   res.setHeader("Cache-Control", "no-store");
   res.json({
     authenticated: true,
@@ -254,7 +260,10 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
       name: user.displayName || null,
       avatarUrl: user.photoURL || null,
       emailVerified: user.emailVerified === true,
-      employeeId: employee ? employeeIdFor(user.uid) : null,
+      employeeId: hrIdentity?.employee_number || null,
+      employmentStatus: hrIdentity?.employment_status || null,
+      departmentId: hrIdentity?.department_id || null,
+      jobTitleId: hrIdentity?.job_title_id || null,
       role: roleLabel(roles),
       roles,
       createdAt: user.metadata.creationTime || null,
@@ -280,12 +289,14 @@ app.get(API + "/admin/users", requireFirebaseUser, requireVerifiedEmail, require
   if (!requireDatabaseConfig(res)) return;
   const profiles = await supabaseRequest("profiles?select=firebase_uid,email,display_name,avatar_url,created_at&order=created_at.desc&limit=200");
   const roleRows = await supabaseRequest("user_roles?select=firebase_uid,role&limit=1000");
+  const hrRows = await supabaseRequest("hr_employees?select=firebase_uid,employee_number,department_id,job_title_id,employment_status&limit=1000");
   const rolesByUid = new Map();
   for (const entry of Array.isArray(roleRows) ? roleRows : []) {
     const list = rolesByUid.get(entry.firebase_uid) || [];
     list.push(entry.role);
     rolesByUid.set(entry.firebase_uid, list);
   }
+  const hrByUid = new Map((Array.isArray(hrRows) ? hrRows : []).filter((entry) => entry.firebase_uid).map((entry) => [entry.firebase_uid, entry]));
   const users = await Promise.all((Array.isArray(profiles) ? profiles : []).map(async (profile) => {
     const roles = rolesByUid.get(profile.firebase_uid) || [];
     let status = "unknown";
@@ -295,10 +306,13 @@ app.get(API + "/admin/users", requireFirebaseUser, requireVerifiedEmail, require
       status = firebaseUser.disabled ? "disabled" : "active";
       emailVerified = firebaseUser.emailVerified === true;
     } catch (_) { status = "identity unavailable"; }
-    const employee = roles.some((role) => ["support", "admin", "platform_operator"].includes(role));
+    const hr = hrByUid.get(profile.firebase_uid) || null;
     return {
       uid: profile.firebase_uid,
-      employeeId: employee ? employeeIdFor(profile.firebase_uid) : null,
+      employeeId: hr?.employee_number || null,
+      employmentStatus: hr?.employment_status || null,
+      departmentId: hr?.department_id || null,
+      jobTitleId: hr?.job_title_id || null,
       name: profile.display_name,
       email: profile.email,
       roles,
@@ -370,6 +384,248 @@ app.post(API + "/admin/staff-invitations", rateLimit(10, 60 * 60 * 1000), requir
     invitationSent: true,
     refreshFirebaseToken: changedClaims,
   });
+}));
+
+
+async function getHREmployeeById(id) {
+  const rows = await supabaseRequest("hr_employees?select=*&id=eq." + encodeURIComponent(id) + "&limit=1");
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+async function writeHRAudit(req, eventType, action, resourceType, resourceId, subjectEmployeeId, outcome = "success", metadata = {}) {
+  await supabaseRequest("hr_security_audit_log", {
+    method: "POST",
+    body: {
+      actor_firebase_uid: req.firebaseUser?.uid || null,
+      subject_employee_id: subjectEmployeeId || null,
+      event_type: eventType,
+      action,
+      resource_type: resourceType || null,
+      resource_id: resourceId || null,
+      outcome,
+      request_id: req.get("x-request-id") || null,
+      ip_address: req.ip || null,
+      user_agent: String(req.get("user-agent") || "").slice(0, 500) || null,
+      metadata,
+    },
+    prefer: "return=minimal",
+  });
+}
+function requireUuid(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ""));
+}
+
+app.get(API + "/admin/hr/departments", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const items = await supabaseRequest("hr_departments?select=id,department_code,name,parent_department_id,is_active&order=name.asc");
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: Array.isArray(items) ? items : [] });
+}));
+
+app.post(API + "/admin/hr/departments", rateLimit(20, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const body = req.body || {};
+  const departmentCode = String(body.departmentCode || "").trim().toUpperCase();
+  const name = String(body.name || "").trim();
+  if (!/^[A-Z0-9][A-Z0-9_-]{1,31}$/.test(departmentCode) || name.length < 2 || name.length > 120) {
+    return res.status(400).json({ error: "Enter a valid department code and name." });
+  }
+  const rows = await supabaseRequest("hr_departments", { method: "POST", body: {
+    department_code: departmentCode, name, created_by_firebase_uid: req.firebaseUser.uid,
+  }});
+  res.status(201).json({ item: Array.isArray(rows) ? rows[0] : null });
+}));
+
+app.get(API + "/admin/hr/job-titles", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const items = await supabaseRequest("hr_job_titles?select=id,title_code,title,department_id,job_grade,is_active&order=title.asc");
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: Array.isArray(items) ? items : [] });
+}));
+
+app.post(API + "/admin/hr/job-titles", rateLimit(20, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const body = req.body || {};
+  const titleCode = String(body.titleCode || "").trim().toUpperCase();
+  const title = String(body.title || "").trim();
+  const departmentId = body.departmentId ? String(body.departmentId) : null;
+  if (!/^[A-Z0-9][A-Z0-9_-]{1,31}$/.test(titleCode) || title.length < 2 || title.length > 120 || (departmentId && !requireUuid(departmentId))) {
+    return res.status(400).json({ error: "Enter a valid title code, title and optional department." });
+  }
+  const rows = await supabaseRequest("hr_job_titles", { method: "POST", body: {
+    title_code: titleCode, title, department_id: departmentId,
+  }});
+  res.status(201).json({ item: Array.isArray(rows) ? rows[0] : null });
+}));
+
+app.get(API + "/admin/hr/employees", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const items = await supabaseRequest("hr_employees?select=id,employee_number,firebase_uid,work_email,legal_first_name,middle_name,legal_last_name,preferred_name,department_id,job_title_id,manager_employee_id,employment_status,employment_type,start_date,end_date,work_location,timezone,created_at,updated_at&order=created_at.desc&limit=500");
+  const [departments, titles] = await Promise.all([
+    supabaseRequest("hr_departments?select=id,name"),
+    supabaseRequest("hr_job_titles?select=id,title"),
+  ]);
+  const departmentNames = new Map((departments || []).map((v) => [v.id, v.name]));
+  const titleNames = new Map((titles || []).map((v) => [v.id, v.title]));
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: (items || []).map((employee) => ({
+    ...employee,
+    department_name: departmentNames.get(employee.department_id) || null,
+    job_title: titleNames.get(employee.job_title_id) || null,
+  })) });
+}));
+
+app.post(API + "/admin/hr/employees", rateLimit(30, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const body = req.body || {};
+  const first = String(body.legalFirstName || "").trim();
+  const last = String(body.legalLastName || "").trim();
+  const email = String(body.workEmail || "").trim().toLowerCase();
+  const type = String(body.employmentType || "permanent");
+  const departmentId = body.departmentId ? String(body.departmentId) : null;
+  const jobTitleId = body.jobTitleId ? String(body.jobTitleId) : null;
+  if (!first || first.length > 100 || !last || last.length > 100 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
+      !["permanent","fixed_term","contractor","intern","part_time","temporary"].includes(type) ||
+      (departmentId && !requireUuid(departmentId)) || (jobTitleId && !requireUuid(jobTitleId))) {
+    return res.status(400).json({ error: "Check the employee name, work email, employment type, department and job title." });
+  }
+  const rows = await supabaseRequest("hr_employees", { method: "POST", body: {
+    work_email: email,
+    legal_first_name: first,
+    middle_name: String(body.middleName || "").trim() || null,
+    legal_last_name: last,
+    preferred_name: String(body.preferredName || "").trim() || null,
+    department_id: departmentId,
+    job_title_id: jobTitleId,
+    employment_type: type,
+    employment_status: "preboarding",
+    start_date: body.startDate || null,
+    work_location: String(body.workLocation || "").trim() || null,
+    created_by_firebase_uid: req.firebaseUser.uid,
+    updated_by_firebase_uid: req.firebaseUser.uid,
+  }});
+  const employee = Array.isArray(rows) ? rows[0] : null;
+  if (!employee) throw new Error("Employee record was not returned by the database.");
+  await supabaseRequest("hr_employee_employment_history", { method: "POST", body: {
+    employee_id: employee.id,
+    change_type: "created",
+    new_department_id: departmentId,
+    new_job_title_id: jobTitleId,
+    new_status: "preboarding",
+    changed_by_firebase_uid: req.firebaseUser.uid,
+    reason: "HR employee record created",
+  }, prefer: "return=minimal" });
+  await writeHRAudit(req, "hr.employee", "employee.created", "hr_employees", employee.id, employee.id, "success", { employee_number: employee.employee_number });
+  res.status(201).json({ item: employee });
+}));
+
+app.patch(API + "/admin/hr/employees/:id", rateLimit(30, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const id = String(req.params.id || "");
+  if (!requireUuid(id)) return res.status(400).json({ error: "Invalid employee record ID." });
+  const before = await getHREmployeeById(id);
+  if (!before) return res.status(404).json({ error: "Employee record not found." });
+  const input = req.body || {};
+  const mapping = {
+    departmentId: "department_id", jobTitleId: "job_title_id", managerEmployeeId: "manager_employee_id",
+    employmentStatus: "employment_status", employmentType: "employment_type", startDate: "start_date",
+    endDate: "end_date", workLocation: "work_location", timezone: "timezone", preferredName: "preferred_name",
+  };
+  const patch = {};
+  for (const [key, column] of Object.entries(mapping)) if (Object.prototype.hasOwnProperty.call(input, key)) patch[column] = input[key] || null;
+  if (Object.keys(patch).length === 0) return res.status(400).json({ error: "No supported HR fields were supplied." });
+  if (patch.employment_status && !["preboarding","active","on_leave","suspended","terminated","retired","contract_ended"].includes(patch.employment_status)) return res.status(400).json({ error: "Invalid employment status." });
+  if (patch.employment_type && !["permanent","fixed_term","contractor","intern","part_time","temporary"].includes(patch.employment_type)) return res.status(400).json({ error: "Invalid employment type." });
+  for (const key of ["department_id","job_title_id","manager_employee_id"]) if (patch[key] && !requireUuid(patch[key])) return res.status(400).json({ error: "Invalid related record ID." });
+  patch.updated_by_firebase_uid = req.firebaseUser.uid;
+  const rows = await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(id), { method: "PATCH", body: patch });
+  const after = Array.isArray(rows) ? rows[0] : await getHREmployeeById(id);
+  const changes = [
+    ["department_id","department_changed","previous_department_id","new_department_id"],
+    ["job_title_id","job_title_changed","previous_job_title_id","new_job_title_id"],
+    ["employment_status","status_changed","previous_status","new_status"],
+    ["manager_employee_id","manager_changed","previous_manager_employee_id","new_manager_employee_id"],
+  ];
+  for (const [field, type, oldField, newField] of changes) {
+    if (Object.prototype.hasOwnProperty.call(patch, field) && before[field] !== (after || {})[field]) {
+      const history = { employee_id:id, change_type:type, changed_by_firebase_uid:req.firebaseUser.uid, reason:String(input.reason || "").slice(0,1000) || null };
+      history[oldField] = before[field] || null;
+      history[newField] = (after || {})[field] || null;
+      await supabaseRequest("hr_employee_employment_history", { method:"POST", body:history, prefer:"return=minimal" });
+    }
+  }
+  await writeHRAudit(req, "hr.employee", "employee.updated", "hr_employees", id, id, "success", { changed_fields:Object.keys(patch).filter((key)=>key!=="updated_by_firebase_uid") });
+  res.json({ item: after || null });
+}));
+
+app.get(API + "/admin/hr/invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const items = await supabaseRequest("hr_employee_invitations?select=id,employee_id,email,firebase_uid,requested_role,status,invited_by_firebase_uid,sent_at,accepted_at,expires_at,revoked_at,created_at&order=created_at.desc&limit=200");
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: Array.isArray(items) ? items : [] });
+}));
+
+app.get(API + "/admin/hr/audit", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  const items = await supabaseRequest("hr_security_audit_log?select=id,occurred_at,actor_firebase_uid,subject_employee_id,event_type,action,resource_type,resource_id,outcome,request_id,ip_address,metadata&order=occurred_at.desc&limit=200");
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: Array.isArray(items) ? items : [] });
+}));
+
+app.post(API + "/admin/hr/employees/:id/invite", rateLimit(10, 60 * 60 * 1000), requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
+  if (!requireDatabaseConfig(res)) return;
+  if (!process.env.SMTP_URL || !process.env.INVITE_FROM) return res.status(503).json({ error: "Staff invitation email is not configured." });
+  const employee = await getHREmployeeById(req.params.id);
+  if (!employee) return res.status(404).json({ error: "Employee record not found." });
+  if (employee.firebase_uid) return res.status(409).json({ error: "This employee already has a linked login identity." });
+  if (employee.employment_status !== "preboarding") return res.status(409).json({ error: "Only preboarding employees can be invited." });
+  const email = String(employee.work_email || "").trim().toLowerCase();
+  let invitee;
+  let created = false;
+  try { invitee = await firebaseAuth.getUserByEmail(email); }
+  catch (error) {
+    if (error.code !== "auth/user-not-found") throw error;
+    invitee = await firebaseAuth.createUser({ email, displayName: [employee.preferred_name || employee.legal_first_name, employee.legal_last_name].filter(Boolean).join(" "), emailVerified:false, disabled:false });
+    created = true;
+  }
+  if (invitee.disabled) return res.status(409).json({ error: "This Firebase account is disabled. Reactivate it before inviting." });
+  if ((await readRoles(invitee.uid)).some((entry) => entry.role === "admin")) return res.status(409).json({ error: "This account already has administrator access." });
+  const changedClaims = await ensureSupabaseClaim(invitee);
+  const updated = await firebaseAuth.getUser(invitee.uid);
+  await syncProfile({ uid:updated.uid, email:updated.email, displayName:updated.displayName || employee.preferred_name || employee.legal_first_name, photoURL:updated.photoURL });
+  const invitations = await supabaseRequest("hr_employee_invitations", { method:"POST", body:{
+    employee_id:employee.id, email, firebase_uid:invitee.uid, requested_role:"support",
+    status:"pending", invited_by_firebase_uid:req.firebaseUser.uid,
+  }});
+  const invitation = Array.isArray(invitations) ? invitations[0] : null;
+  try {
+    const actionCodeSettings = { url:APP_LOGIN_URL, handleCodeInApp:false };
+    const resetLink = created ? await firebaseAuth.generatePasswordResetLink(email, actionCodeSettings) : null;
+    const verifyLink = updated.emailVerified ? null : await firebaseAuth.generateEmailVerificationLink(email, actionCodeSettings);
+    const transporter = nodemailer.createTransport(process.env.SMTP_URL);
+    const lines = [
+      "Hello " + (employee.preferred_name || employee.legal_first_name) + ",",
+      "",
+      "You have been invited to join 1989SHACK as an employee.",
+      "Permanent employee number: " + employee.employee_number,
+      created ? "Set your account password: " + resetLink : "Sign in at " + APP_LOGIN_URL + " using your existing account password.",
+      verifyLink ? "Verify your work email: " + verifyLink : null,
+      "",
+      "Your employee access is assigned by 1989SHACK administrators. Never share your password or verification link.",
+      "",
+      "1989SHACK · GAIHP Control",
+    ].filter(Boolean);
+    await transporter.sendMail({ from:process.env.INVITE_FROM, to:email, subject:"Your 1989SHACK employee invitation", text:lines.join("\n") });
+    await assignRole(invitee.uid, "support", req.firebaseUser.uid);
+    await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"sent",sent_at:new Date().toISOString()} });
+    await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employee.id), { method:"PATCH", body:{firebase_uid:invitee.uid,updated_by_firebase_uid:req.firebaseUser.uid} });
+    await writeHRAudit(req, "hr.invitation", "employee.invitation_sent", "hr_employee_invitations", invitation.id, employee.id, "success", { employee_number:employee.employee_number, requested_role:"support" });
+    return res.status(201).json({ ok:true, invitationId:invitation.id, employeeNumber:employee.employee_number, invitationSent:true, role:"support", refreshFirebaseToken:changedClaims });
+  } catch (error) {
+    await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"failed",failure_reason:"Invitation delivery or provisioning failed"} });
+    await writeHRAudit(req, "hr.invitation", "employee.invitation_failed", "hr_employee_invitations", invitation.id, employee.id, "failure", { employee_number:employee.employee_number });
+    throw error;
+  }
 }));
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok", app: "1989SHACK-GAIH" }));
