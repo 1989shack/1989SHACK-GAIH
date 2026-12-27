@@ -1,0 +1,2 @@
+-- Superseded placeholder. The canonical migration is stored under the matching live Supabase version timestamp.
+-- See 20261227043505, 20261227043559, 20261227044025 and 20261227044521.
