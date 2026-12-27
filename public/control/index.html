@@ -347,8 +347,16 @@ async function loadHRWorkspace() {
       const row = document.createElement("tr");
       addCell(row, employee.employee_number);
       addCell(row, [employee.preferred_name || employee.legal_first_name, employee.legal_last_name, employee.work_email].filter(Boolean).join(" · "));
-      addCell(row, employee.department_name);
-      addCell(row, employee.job_title);
+      const departmentCell = document.createElement("td");
+      const departmentSelect = document.createElement("select"); departmentSelect.dataset.field = "department";
+      const noDepartment = document.createElement("option"); noDepartment.value = ""; noDepartment.textContent = "Unassigned"; departmentSelect.appendChild(noDepartment);
+      deptItems.forEach((item) => { const option = document.createElement("option"); option.value = item.id; option.textContent = item.name; departmentSelect.appendChild(option); });
+      departmentSelect.value = employee.department_id || ""; departmentCell.appendChild(departmentSelect); row.appendChild(departmentCell);
+      const titleCell = document.createElement("td");
+      const titleSelect = document.createElement("select"); titleSelect.dataset.field = "jobTitle";
+      const noTitle = document.createElement("option"); noTitle.value = ""; noTitle.textContent = "Unassigned"; titleSelect.appendChild(noTitle);
+      titleItems.forEach((item) => { const option = document.createElement("option"); option.value = item.id; option.textContent = item.title; titleSelect.appendChild(option); });
+      titleSelect.value = employee.job_title_id || ""; titleCell.appendChild(titleSelect); row.appendChild(titleCell);
       const statusCell = document.createElement("td");
       const status = document.createElement("select");
       ["preboarding","active","on_leave","suspended","terminated","retired","contract_ended"].forEach((value) => {
@@ -440,8 +448,13 @@ $("hrEmployeesBody").addEventListener("click", async (event) => {
       const result = await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id) + "/invite", {method:"POST",body:"{}"});
       showNotice("Invitation sent for " + result.employeeNumber + ".", "success");
     } else if (button.dataset.action === "save-status") {
-      await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id), {method:"PATCH",body:JSON.stringify({employmentStatus:button.dataset.status,reason:"HR status update"})});
-      showNotice("Employment status updated.", "success");
+      const row = button.closest("tr");
+      const departmentId = row.querySelector('[data-field="department"]').value || null;
+      const jobTitleId = row.querySelector('[data-field="jobTitle"]').value || null;
+      await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id), {method:"PATCH",body:JSON.stringify({
+        employmentStatus:button.dataset.status, departmentId, jobTitleId, reason:"HR employee record update"
+      })});
+      showNotice("Employee HR record updated.", "success");
     }
     await loadHRWorkspace();
   } catch (error) { showNotice(error.message || "HR action failed.", "error"); button.disabled = false; }
