@@ -250,19 +250,25 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
   if (user.emailVerified && hrIdentity) {
     const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id,invited_by_firebase_uid&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt." + encodeURIComponent(new Date().toISOString()) + "&limit=1");
     if (Array.isArray(pending) && pending[0]) {
-      await assignRole(user.uid, "support", pending[0].invited_by_firebase_uid || null);
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
       await writeHRAudit(req, "hr.invitation", "employee.invitation_accepted", "hr_employee_invitations", pending[0].id, pending[0].employee_id, "success");
-      const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
-      const employeeRecord = Array.isArray(employeeRows) ? employeeRows[0] : null;
-      const startReached = !employeeRecord?.start_date || employeeRecord.start_date <= new Date().toISOString().slice(0,10);
-      if (employeeRecord && employeeRecord.employment_status === "preboarding" && startReached) {
-        await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employeeRecord.id), { method:"PATCH", body:{employment_status:"active",updated_by_firebase_uid:user.uid} });
-        await supabaseRequest("hr_employee_employment_history", { method:"POST", body:{
-          employee_id:employeeRecord.id, change_type:"status_changed", previous_status:"preboarding",
-          new_status:"active", changed_by_firebase_uid:user.uid, reason:"Employee accepted invitation and verified work email",
-        }, prefer:"return=minimal" });
-      }
+    }
+    const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
+    const employeeRecord = Array.isArray(employeeRows) ? employeeRows[0] : null;
+    const startReached = !employeeRecord?.start_date || employeeRecord.start_date <= new Date().toISOString().slice(0,10);
+    if (employeeRecord && employeeRecord.employment_status === "preboarding" && startReached) {
+      await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employeeRecord.id), { method:"PATCH", body:{employment_status:"active",updated_by_firebase_uid:user.uid} });
+      await supabaseRequest("hr_employee_employment_history", { method:"POST", body:{
+        employee_id:employeeRecord.id, change_type:"status_changed", previous_status:"preboarding",
+        new_status:"active", changed_by_firebase_uid:user.uid, reason:"Employee accepted invitation, verified work email and reached start date",
+      }, prefer:"return=minimal" });
+      hrIdentity.employment_status = "active";
+    }
+    const accepted = await supabaseRequest("hr_employee_invitations?select=id,invited_by_firebase_uid&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.accepted&limit=1");
+    if (accepted?.[0] && hrIdentity.employment_status === "active") {
+      await assignRole(user.uid, "support", accepted[0].invited_by_firebase_uid || null);
+    } else if (hrIdentity.employment_status !== "active") {
+      await supabaseRequest("user_roles?firebase_uid=eq." + encodeURIComponent(user.uid) + "&role=eq.support", { method:"DELETE", prefer:"return=minimal" });
     }
   }
   const roles = await readRoles(user.uid);
