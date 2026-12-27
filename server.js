@@ -253,7 +253,7 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
     : [];
   const hrIdentity = Array.isArray(hrIdentityRows) ? hrIdentityRows[0] || null : null;
   if (user.emailVerified && hrIdentity) {
-    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt.%24%7Bnew%20Date().toISOString()%7D&limit=1");
+    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt." + encodeURIComponent(new Date().toISOString()) + "&limit=1");
     if (Array.isArray(pending) && pending[0]) {
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
       const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
