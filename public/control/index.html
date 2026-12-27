@@ -144,6 +144,10 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:#71849e;font-s
       <div class="table-wrap"><table><thead><tr><th>Employee number</th><th>Employee</th><th>Department</th><th>Job title</th><th>Status</th><th>Login / invitation</th><th>Action</th></tr></thead><tbody id="hrEmployeesBody"><tr><td colspan="7" class="empty">Loading HR register…</td></tr></tbody></table></div>
     </article>
     <article class="card" style="margin-top:15px">
+      <div class="inline"><h3>Employee invitations</h3><span class="muted">Pending · sent · accepted · revoked</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Employee</th><th>Work email</th><th>Role</th><th>Status</th><th>Sent</th><th>Expires</th><th>Action</th></tr></thead><tbody id="hrInvitationsBody"><tr><td colspan="7" class="empty">Loading invitations…</td></tr></tbody></table></div>
+    </article>
+    <article class="card" style="margin-top:15px">
       <div class="inline"><h3>HR security audit history</h3><span class="muted">Append-only record</span></div>
       <div class="table-wrap"><table><thead><tr><th>Time</th><th>Actor UID</th><th>Event</th><th>Action</th><th>Record</th><th>Outcome</th></tr></thead><tbody id="hrAuditBody"><tr><td colspan="6" class="empty">Loading audit history…</td></tr></tbody></table></div>
     </article>
@@ -325,9 +329,9 @@ function addCell(row, value) {
   return cell;
 }
 async function loadHRWorkspace() {
-  const [employees, departments, titles, audit] = await Promise.all([
+  const [employees, departments, titles, audit, invitations] = await Promise.all([
     api("/admin/hr/employees"), api("/admin/hr/departments"),
-    api("/admin/hr/job-titles"), api("/admin/hr/audit")
+    api("/admin/hr/job-titles"), api("/admin/hr/audit"), api("/admin/hr/invitations")
   ]);
   const deptItems = departments.items || [];
   const titleItems = titles.items || [];
@@ -361,6 +365,25 @@ async function loadHRWorkspace() {
         const invite = document.createElement("button"); invite.className = "btn primary"; invite.type = "button"; invite.textContent = "Invite"; invite.dataset.action = "invite"; invite.dataset.id = employee.id; invite.style.marginLeft = "6px"; actionCell.appendChild(invite);
       }
       row.appendChild(actionCell); $("hrEmployeesBody").appendChild(row);
+    });
+  }
+  $("hrInvitationsBody").replaceChildren();
+  if (!(invitations.items || []).length) {
+    const row = document.createElement("tr"); const cell = addCell(row, "No invitation records."); cell.colSpan = 7; cell.className = "empty"; $("hrInvitationsBody").appendChild(row);
+  } else {
+    (invitations.items || []).forEach((invite) => {
+      const row = document.createElement("tr");
+      addCell(row, invite.employee_id);
+      addCell(row, invite.email);
+      addCell(row, invite.requested_role);
+      addCell(row, invite.status);
+      addCell(row, invite.sent_at ? new Date(invite.sent_at).toLocaleString() : "—");
+      addCell(row, invite.expires_at ? new Date(invite.expires_at).toLocaleString() : "—");
+      const action = document.createElement("td");
+      if (["pending","sent"].includes(invite.status)) {
+        const revoke = document.createElement("button"); revoke.className = "btn danger"; revoke.type = "button"; revoke.textContent = "Revoke"; revoke.dataset.action = "revoke-invitation"; revoke.dataset.id = invite.id; action.appendChild(revoke);
+      } else action.textContent = "—";
+      row.appendChild(action); $("hrInvitationsBody").appendChild(row);
     });
   }
   $("hrAuditBody").replaceChildren();
@@ -527,6 +550,15 @@ $("inviteForm").addEventListener("submit", async (event) => {
 });
 $("loadUsersButton").addEventListener("click", refreshDirectory);
 
+$("hrInvitationsBody").addEventListener("click", async (event) => {
+  const button = event.target.closest('button[data-action="revoke-invitation"]'); if (!button) return;
+  if (!confirm("Revoke this employee invitation?")) return;
+  button.disabled = true;
+  try {
+    await api("/admin/hr/invitations/" + encodeURIComponent(button.dataset.id) + "/revoke", {method:"POST",body:"{}"});
+    showNotice("Invitation revoked.", "success"); await loadHRWorkspace();
+  } catch (error) { showNotice(error.message || "Invitation could not be revoked.", "error"); button.disabled = false; }
+});
 async function start() {
   try {
     const response = await fetch("/api/v1/config", { cache: "no-store" });
