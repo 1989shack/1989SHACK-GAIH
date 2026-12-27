@@ -250,6 +250,7 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
   if (user.emailVerified && hrIdentity) {
     const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id,invited_by_firebase_uid&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt." + encodeURIComponent(new Date().toISOString()) + "&limit=1");
     if (Array.isArray(pending) && pending[0]) {
+      await assignRole(user.uid, "support", pending[0].invited_by_firebase_uid || null);
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
       await writeHRAudit(req, "hr.invitation", "employee.invitation_accepted", "hr_employee_invitations", pending[0].id, pending[0].employee_id, "success");
       const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
@@ -262,7 +263,6 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
           new_status:"active", changed_by_firebase_uid:user.uid, reason:"Employee accepted invitation and verified work email",
         }, prefer:"return=minimal" });
       }
-      await assignRole(user.uid, "support", pending[0].invited_by_firebase_uid || null);
     }
   }
   const roles = await readRoles(user.uid);
