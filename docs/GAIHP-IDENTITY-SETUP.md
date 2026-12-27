@@ -88,7 +88,7 @@ Use **npm install** (not npm ci) for this draft until package-lock.json is regen
 - GET /api/v1/admin/hr/job-titles and POST /api/v1/admin/hr/job-titles — list/create job titles.
 - GET /api/v1/admin/hr/employees and POST /api/v1/admin/hr/employees — list/create permanent HR identities.
 - PATCH /api/v1/admin/hr/employees/:id — update department, title, manager, employment status/type, dates and work details; changes are recorded in employment history.
-- POST /api/v1/admin/hr/employees/:id/invite — create Firebase login, send verification/password setup links, assign Staff (`support`) and persist invitation record.
+- POST /api/v1/admin/hr/employees/:id/invite — create Firebase login, send verification/password setup links and persist invitation record; Staff (`support`) role is activated only after the employee verifies their email and accepts the invitation.
 - GET /api/v1/admin/hr/invitations and POST /api/v1/admin/hr/invitations/:id/revoke — view/revoke invitations.
 - GET /api/v1/admin/hr/audit — view append-only HR security history.
 - POST /api/v1/admin/staff-invitations — deprecated; returns HTTP 410 and directs administrators to create an HR employee record first.
@@ -97,4 +97,4 @@ The API verifies Firebase ID tokens with revocation checks. It never trusts role
 
 ## Known scope limits
 
-This is the first functional integration layer, not a claim of production launch. No live Firebase web config, service-account secret, Supabase service key, SMTP sender, bootstrap email, DNS, custom-domain attachment, or deployment was available to verify in this code pass. Firebase Email/Password provider and authorized domain still need to be enabled in the Firebase Console; MFA is not yet enforced by the API. The database schema is live, but full end-to-end employee onboarding remains blocked until the server secrets and Firebase/SMTP settings are configured and tested. The existing `public.posts`, `public.post_likes`, and `public.comments` tables were also found with RLS disabled; they are outside this HR change and were not modified.
+This is the first functional integration layer, not a claim of production launch. No live Firebase web config, service-account secret, Supabase service key, SMTP sender, bootstrap email, DNS, custom-domain attachment, or deployment was available to verify in this code pass. Firebase Email/Password provider and authorized domain still need to be enabled in the Firebase Console; Staff role activation waits for email verification; MFA is not yet enforced by the API. The database schema is live, but full end-to-end employee onboarding remains blocked until the server secrets and Firebase/SMTP settings are configured and tested. The existing `public.posts`, `public.post_likes`, and `public.comments` tables were also found with RLS disabled; they are outside this HR change and were not modified.
