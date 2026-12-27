@@ -17,7 +17,7 @@ This branch adds the employee/customer identity portal at **https://control.1989
 - Existing user_roles roles used: customer, support, admin, platform_operator, ai_agent.
 - Public signup can only create a customer role. Staff invitations assign support. Administrator and Platform Operator privileges are not selectable by users.
 - Permanent employee numbers are generated from a database sequence in the format **1989-EMP-000001** and are immutable; they are not derived from Firebase UIDs.
-- The HR schema is applied in Supabase and versioned in `supabase/migrations/20261227000000_gaihp_hr_employee_identity_management.sql`. It adds departments, job titles, employee records, employment history, invitation records, and an append-only HR security audit log.
+- The HR schema is applied in Supabase and versioned in four migrations matching the live migration history: `20261227043505_gaihp_hr_employee_identity_management.sql`, `20261227043559_gaihp_hr_automatic_audit_events.sql`, `20261227044025_gaihp_hr_job_title_creator_audit.sql`, and `20261227044521_gaihp_hr_employment_history_audit.sql`. They add departments, job titles, employee records, employment history, invitation records, and an append-only HR security audit log.
 - Employee login identities remain Firebase UIDs linked to `profiles.firebase_uid`; a person may have an HR record before a Firebase login exists.
 
 ## Required Render environment variables
