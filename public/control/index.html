@@ -144,6 +144,10 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:#71849e;font-s
       <div class="table-wrap"><table><thead><tr><th>Employee number</th><th>Employee</th><th>Department</th><th>Job title</th><th>Status</th><th>Login / invitation</th><th>Action</th></tr></thead><tbody id="hrEmployeesBody"><tr><td colspan="7" class="empty">Loading HR register…</td></tr></tbody></table></div>
     </article>
     <article class="card" style="margin-top:15px">
+      <div class="inline"><h3>Selected employee · employment history</h3><span class="muted" id="hrHistoryLabel">Choose History in the employee register.</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Effective</th><th>Change</th><th>Previous</th><th>New</th><th>Reason</th><th>Changed by</th></tr></thead><tbody id="hrHistoryBody"><tr><td colspan="6" class="empty">No employee selected.</td></tr></tbody></table></div>
+    </article>
+    <article class="card" style="margin-top:15px">
       <div class="inline"><h3>Employee invitations</h3><span class="muted">Pending · sent · accepted · revoked</span></div>
       <div class="table-wrap"><table><thead><tr><th>Employee</th><th>Work email</th><th>Role</th><th>Status</th><th>Sent</th><th>Expires</th><th>Action</th></tr></thead><tbody id="hrInvitationsBody"><tr><td colspan="7" class="empty">Loading invitations…</td></tr></tbody></table></div>
     </article>
@@ -308,6 +312,24 @@ async function refreshDirectory() {
 }
 
 
+async function loadEmployeeHistory(employeeId, employeeNumber) {
+  $("hrHistoryLabel").textContent = employeeNumber || "Selected employee";
+  $("hrHistoryBody").replaceChildren();
+  const result = await api("/admin/hr/employees/" + encodeURIComponent(employeeId) + "/history");
+  if (!(result.items || []).length) {
+    const row = document.createElement("tr"); const cell = addCell(row, "No employment history recorded."); cell.colSpan = 6; cell.className = "empty"; $("hrHistoryBody").appendChild(row); return;
+  }
+  result.items.forEach((entry) => {
+    const row = document.createElement("tr");
+    addCell(row, entry.effective_at ? new Date(entry.effective_at).toLocaleString() : "—");
+    addCell(row, entry.change_type);
+    addCell(row, [entry.previous_status,entry.previous_department_id,entry.previous_job_title_id].filter(Boolean).join(" · "));
+    addCell(row, [entry.new_status,entry.new_department_id,entry.new_job_title_id].filter(Boolean).join(" · "));
+    addCell(row, entry.reason);
+    addCell(row, entry.changed_by_firebase_uid);
+    $("hrHistoryBody").appendChild(row);
+  });
+}
 function setOptions(select, items, key, label, emptyLabel) {
   const previous = select.value;
   select.replaceChildren();
@@ -370,6 +392,7 @@ async function loadHRWorkspace() {
       const save = document.createElement("button"); save.className = "btn"; save.type = "button"; save.textContent = "Save status"; save.dataset.action = "save-status"; save.dataset.id = employee.id; save.dataset.status = status.value;
       status.addEventListener("change", () => save.dataset.status = status.value);
       actionCell.appendChild(save);
+      const history = document.createElement("button"); history.className = "btn"; history.type = "button"; history.textContent = "History"; history.dataset.action = "history"; history.dataset.id = employee.id; history.style.marginLeft = "6px"; actionCell.appendChild(history);
       if (!employee.firebase_uid && employee.employment_status === "preboarding") {
         const invite = document.createElement("button"); invite.className = "btn primary"; invite.type = "button"; invite.textContent = "Invite"; invite.dataset.action = "invite"; invite.dataset.id = employee.id; invite.style.marginLeft = "6px"; actionCell.appendChild(invite);
       }
@@ -444,7 +467,12 @@ $("hrEmployeesBody").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]"); if (!button) return;
   button.disabled = true;
   try {
-    if (button.dataset.action === "invite") {
+    if (button.dataset.action === "history") {
+      const employeeNumber = button.closest("tr").cells[0].textContent;
+      await loadEmployeeHistory(button.dataset.id, employeeNumber);
+      button.disabled = false;
+      return;
+    } else if (button.dataset.action === "invite") {
       const result = await api("/admin/hr/employees/" + encodeURIComponent(button.dataset.id) + "/invite", {method:"POST",body:"{}"});
       showNotice("Invitation sent for " + result.employeeNumber + ".", "success");
     } else if (button.dataset.action === "save-status") {
