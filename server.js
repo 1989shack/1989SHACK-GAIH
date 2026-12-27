@@ -244,13 +244,11 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
   const changedClaims = await ensureSupabaseClaim(req.firebaseUser);
   const user = await firebaseAuth.getUser(req.firebaseUser.uid);
   await syncProfile(user);
-  const roles = await ensureDefaultCustomerRole(user.uid);
-  const hrIdentityRows = roles.some((role) => ["support", "admin", "platform_operator"].includes(role))
-    ? await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1")
-    : [];
+  await ensureDefaultCustomerRole(user.uid);
+  const hrIdentityRows = await supabaseRequest("hr_employees?select=employee_number,department_id,job_title_id,employment_status&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
   const hrIdentity = Array.isArray(hrIdentityRows) ? hrIdentityRows[0] || null : null;
   if (user.emailVerified && hrIdentity) {
-    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt." + encodeURIComponent(new Date().toISOString()) + "&limit=1");
+    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id,invited_by_firebase_uid&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt." + encodeURIComponent(new Date().toISOString()) + "&limit=1");
     if (Array.isArray(pending) && pending[0]) {
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
       const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
@@ -263,8 +261,10 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
           new_status:"active", changed_by_firebase_uid:user.uid, reason:"Employee accepted invitation and verified work email",
         }, prefer:"return=minimal" });
       }
+      await assignRole(user.uid, "support", pending[0].invited_by_firebase_uid || null);
     }
   }
+  const roles = await readRoles(user.uid);
   res.setHeader("Cache-Control", "no-store");
   res.json({
     authenticated: true,
@@ -601,11 +601,10 @@ app.post(API + "/admin/hr/employees/:id/invite", rateLimit(10, 60 * 60 * 1000), 
       "1989SHACK · GAIHP Control",
     ].filter(Boolean);
     await transporter.sendMail({ from:process.env.INVITE_FROM, to:email, subject:"Your 1989SHACK employee invitation", text:lines.join("\n") });
-    await assignRole(invitee.uid, "support", req.firebaseUser.uid);
     await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"sent",sent_at:new Date().toISOString()} });
     await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employee.id), { method:"PATCH", body:{firebase_uid:invitee.uid,updated_by_firebase_uid:req.firebaseUser.uid} });
     await writeHRAudit(req, "hr.invitation", "employee.invitation_sent", "hr_employee_invitations", invitation.id, employee.id, "success", { employee_number:employee.employee_number, requested_role:"support" });
-    return res.status(201).json({ ok:true, invitationId:invitation.id, employeeNumber:employee.employee_number, invitationSent:true, role:"support", refreshFirebaseToken:changedClaims });
+    return res.status(201).json({ ok:true, invitationId:invitation.id, employeeNumber:employee.employee_number, invitationSent:true, role:"support", roleActivation:"after_email_verification", refreshFirebaseToken:changedClaims });
   } catch (error) {
     await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"failed",failure_reason:"Invitation delivery or provisioning failed"} });
     await writeHRAudit(req, "hr.invitation", "employee.invitation_failed", "hr_employee_invitations", invitation.id, employee.id, "failure", { employee_number:employee.employee_number });
