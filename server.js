@@ -517,13 +517,18 @@ app.patch(API + "/admin/hr/employees/:id", rateLimit(30, 60 * 60 * 1000), requir
   res.json({ item: after || null });
 }));
 
-app.get(API + "/admin/hr/invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
+app.get(API + "/admin/hr/invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
   if (!requireDatabaseConfig(res)) return;
   let items = await supabaseRequest("hr_employee_invitations?select=id,employee_id,email,firebase_uid,requested_role,status,invited_by_firebase_uid,sent_at,accepted_at,expires_at,revoked_at,created_at&order=created_at.desc&limit=200");
   const now = Date.now();
   for (const invite of Array.isArray(items) ? items : []) {
     if (["pending","sent"].includes(invite.status) && new Date(invite.expires_at).getTime() <= now) {
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invite.id), { method:"PATCH", body:{status:"expired"} });
+      if (invite.firebase_uid) {
+        await supabaseRequest("user_roles?firebase_uid=eq." + encodeURIComponent(invite.firebase_uid) + "&role=eq.support", { method:"DELETE", prefer:"return=minimal" });
+        await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(invite.employee_id), { method:"PATCH", body:{firebase_uid:null,updated_by_firebase_uid:req.firebaseUser.uid} });
+      }
+      await writeHRAudit(req, "hr.invitation", "employee.invitation_expired", "hr_employee_invitations", invite.id, invite.employee_id, "success");
       invite.status = "expired";
     }
   }
