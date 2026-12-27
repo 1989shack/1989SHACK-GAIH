@@ -196,6 +196,11 @@ async function requireAdmin(req, res, next) {
     if (!roles.some((entry) => entry.role === "admin")) {
       return res.status(403).json({ error: "Administrator access is required." });
     }
+    const hrRows = await supabaseRequest("hr_employees?select=employment_status&firebase_uid=eq." + encodeURIComponent(req.firebaseUser.uid) + "&limit=1");
+    const hrEmployee = Array.isArray(hrRows) ? hrRows[0] : null;
+    if (hrEmployee && hrEmployee.employment_status !== "active") {
+      return res.status(403).json({ error: "Active employment status is required for administrator operations." });
+    }
     req.applicationRoles = roles.map((entry) => entry.role);
     next();
   } catch (error) { next(error); }
@@ -248,7 +253,7 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
     : [];
   const hrIdentity = Array.isArray(hrIdentityRows) ? hrIdentityRows[0] || null : null;
   if (user.emailVerified && hrIdentity) {
-    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&limit=1");
+    const pending = await supabaseRequest("hr_employee_invitations?select=id,employee_id&firebase_uid=eq." + encodeURIComponent(user.uid) + "&status=eq.sent&expires_at=gt.%24%7Bnew%20Date().toISOString()%7D&limit=1");
     if (Array.isArray(pending) && pending[0]) {
       await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(pending[0].id), { method:"PATCH", body:{status:"accepted",accepted_at:new Date().toISOString()} });
       const employeeRows = await supabaseRequest("hr_employees?select=id,employment_status,start_date&firebase_uid=eq." + encodeURIComponent(user.uid) + "&limit=1");
@@ -258,7 +263,7 @@ app.get(API + "/auth/session", requireFirebaseUser, asyncRoute(async (req, res) 
         await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(employeeRecord.id), { method:"PATCH", body:{employment_status:"active"} });
         await supabaseRequest("hr_employee_employment_history", { method:"POST", body:{
           employee_id:employeeRecord.id, change_type:"status_changed", previous_status:"preboarding",
-          new_status:"active", reason:"Employee accepted invitation and verified work email",
+          new_status:"active", changed_by_firebase_uid:user.uid, reason:"Employee accepted invitation and verified work email",
         }, prefer:"return=minimal" });
       }
     }
@@ -517,7 +522,14 @@ app.patch(API + "/admin/hr/employees/:id", rateLimit(30, 60 * 60 * 1000), requir
 
 app.get(API + "/admin/hr/invitations", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (_req, res) => {
   if (!requireDatabaseConfig(res)) return;
-  const items = await supabaseRequest("hr_employee_invitations?select=id,employee_id,email,firebase_uid,requested_role,status,invited_by_firebase_uid,sent_at,accepted_at,expires_at,revoked_at,created_at&order=created_at.desc&limit=200");
+  let items = await supabaseRequest("hr_employee_invitations?select=id,employee_id,email,firebase_uid,requested_role,status,invited_by_firebase_uid,sent_at,accepted_at,expires_at,revoked_at,created_at&order=created_at.desc&limit=200");
+  const now = Date.now();
+  for (const invite of Array.isArray(items) ? items : []) {
+    if (["pending","sent"].includes(invite.status) && new Date(invite.expires_at).getTime() <= now) {
+      await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invite.id), { method:"PATCH", body:{status:"expired"} });
+      invite.status = "expired";
+    }
+  }
   res.setHeader("Cache-Control", "no-store");
   res.json({ items: Array.isArray(items) ? items : [] });
 }));
@@ -532,11 +544,15 @@ app.get(API + "/admin/hr/audit", requireFirebaseUser, requireVerifiedEmail, requ
 app.post(API + "/admin/hr/invitations/:id/revoke", requireFirebaseUser, requireVerifiedEmail, requireAdmin, asyncRoute(async (req, res) => {
   if (!requireDatabaseConfig(res)) return;
   if (!requireUuid(req.params.id)) return res.status(400).json({ error: "Invalid invitation ID." });
-  const rows = await supabaseRequest("hr_employee_invitations?select=id,employee_id,status&id=eq." + encodeURIComponent(req.params.id) + "&limit=1");
+  const rows = await supabaseRequest("hr_employee_invitations?select=id,employee_id,firebase_uid,status&id=eq." + encodeURIComponent(req.params.id) + "&limit=1");
   const invitation = Array.isArray(rows) ? rows[0] : null;
   if (!invitation) return res.status(404).json({ error: "Invitation not found." });
   if (!["pending","sent"].includes(invitation.status)) return res.status(409).json({ error: "Only pending or sent invitations can be revoked." });
   await supabaseRequest("hr_employee_invitations?id=eq." + encodeURIComponent(invitation.id), { method:"PATCH", body:{status:"revoked",revoked_at:new Date().toISOString()} });
+  if (invitation.firebase_uid) {
+    await supabaseRequest("user_roles?firebase_uid=eq." + encodeURIComponent(invitation.firebase_uid) + "&role=eq.support", { method:"DELETE", prefer:"return=minimal" });
+    await supabaseRequest("hr_employees?id=eq." + encodeURIComponent(invitation.employee_id), { method:"PATCH", body:{firebase_uid:null,updated_by_firebase_uid:req.firebaseUser.uid} });
+  }
   await writeHRAudit(req, "hr.invitation", "employee.invitation_revoked", "hr_employee_invitations", invitation.id, invitation.employee_id, "success");
   res.json({ ok:true, invitationId:invitation.id, status:"revoked" });
 }));
@@ -558,7 +574,10 @@ app.post(API + "/admin/hr/employees/:id/invite", rateLimit(10, 60 * 60 * 1000), 
     created = true;
   }
   if (invitee.disabled) return res.status(409).json({ error: "This Firebase account is disabled. Reactivate it before inviting." });
-  if ((await readRoles(invitee.uid)).some((entry) => entry.role === "admin")) return res.status(409).json({ error: "This account already has administrator access." });
+  const existingRoles = await readRoles(invitee.uid);
+  if (existingRoles.some((entry) => ["admin","support","platform_operator"].includes(entry.role))) {
+    return res.status(409).json({ error: "This account already has employee or administrator access." });
+  }
   const changedClaims = await ensureSupabaseClaim(invitee);
   const updated = await firebaseAuth.getUser(invitee.uid);
   await syncProfile({ uid:updated.uid, email:updated.email, displayName:updated.displayName || employee.preferred_name || employee.legal_first_name, photoURL:updated.photoURL });
